@@ -50,6 +50,19 @@ const work = document.createElement('video');
 work.muted = true;
 work.playsInline = true;
 work.preload = 'auto';
+// iPhone Safari doesn't decode frames for a video that isn't on the page, so it sits in the
+// page, too small and faint to see.
+work.className = 'work-video';
+work.setAttribute('aria-hidden', 'true');
+document.body.append(work);
+
+// iOS ignores preload until a video has played, so play it for a moment, muted.
+async function primeWork() {
+  try {
+    await work.play();
+    work.pause();
+  } catch { /* not allowed or not needed; seeking still works on most browsers */ }
+}
 
 /* ---------- Loading ---------- */
 
@@ -87,6 +100,7 @@ async function loadSource(blob, name, fromRecording = false) {
     work.src = url;
     await Promise.all([once(video, 'loadedmetadata'), once(work, 'loadedmetadata')]);
     await Promise.all([ensureDuration(video), ensureDuration(work)]);
+    await primeWork();
   } catch {
     URL.revokeObjectURL(url);
     showError($('sourceError'), 'This browser can’t play that file. Try MP4 (H.264) or WebM.');
@@ -110,7 +124,8 @@ async function loadSource(blob, name, fromRecording = false) {
   document.body.classList.add('has-video');
   $('exportBtn').disabled = false;
   clearResults();
-  video.currentTime = 0;
+  // A seek, even a tiny one, makes iPhone Safari show the first frame instead of black.
+  video.currentTime = 0.001;
   renderTrim();
   renderCrop();
   renderSettings();
@@ -638,13 +653,25 @@ function runExclusive(fn) {
   return p;
 }
 
+const SEEK_TIMEOUT = 10000; // ms; a phone that can't decode the video must not hang the export
+
+// Resolves once the frame at `t` can be drawn: seeked, and with picture data (Safari can fire
+// "seeked" before the frame has decoded).
 function seek(v, t) {
   return new Promise((resolve, reject) => {
     if (Math.abs(v.currentTime - t) < 1e-4 && v.readyState >= 2) return resolve();
-    const done = () => { cleanup(); resolve(); };
+    const check = () => { if (v.readyState >= 2 && !v.seeking) { cleanup(); resolve(); } };
     const fail = () => { cleanup(); reject(new Error('Couldn’t read a frame from this video.')); };
-    const cleanup = () => { v.removeEventListener('seeked', done); v.removeEventListener('error', fail); };
-    v.addEventListener('seeked', done);
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('This device stopped reading the video. Try a shorter clip, or a smaller width.'));
+    }, SEEK_TIMEOUT);
+    const cleanup = () => {
+      clearTimeout(timer);
+      for (const e of ['seeked', 'loadeddata', 'canplay']) v.removeEventListener(e, check);
+      v.removeEventListener('error', fail);
+    };
+    for (const e of ['seeked', 'loadeddata', 'canplay']) v.addEventListener(e, check);
     v.addEventListener('error', fail);
     v.currentTime = t;
   });

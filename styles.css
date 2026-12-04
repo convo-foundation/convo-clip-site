@@ -466,3 +466,7 @@ dialog.sheet::backdrop { background: rgb(24 27 26 / 0.6); }
   font-size: var(--felt-text-xxs-size);
   font-variant-numeric: tabular-nums;
 }
+
+/* The hidden video that export reads frames from. It must stay rendered (not display: none)
+   or iPhone Safari stops decoding it. */
+.work-video { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; z-index: -1; }
